@@ -38,6 +38,14 @@ class InventoryRepository(private val context: Context) {
         return PendingImport(fileName, sheets, ColumnDetector.detect(sheets))
     }
 
+    /** Rows of the first non-empty sheet of an .xlsx/.csv file, e.g. a saved-names file from another phone. */
+    fun readRows(uri: Uri): List<List<String>> {
+        val sheets = context.contentResolver.openInputStream(uri)?.use {
+            SpreadsheetReader.read(it, context.cacheDir)
+        } ?: throw UnsupportedFileException("Could not open the selected file.")
+        return sheets.firstOrNull { it.rows.isNotEmpty() }?.rows ?: throw UnsupportedFileException("The file is empty.")
+    }
+
     fun completeImport(pending: PendingImport, sheetIndex: Int, mapping: ColumnMapping): InventoryIndex {
         val rows = pending.sheets[sheetIndex].rows
         val items = rows.drop(mapping.headerRow + 1).mapNotNull { r ->

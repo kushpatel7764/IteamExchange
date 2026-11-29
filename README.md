@@ -24,5 +24,11 @@ A ready-built APK is at `apk/IteamExchange.apk` (copy it to a phone and open it 
 4. **Submit**: shows the total cost and creates the invoice PDF, which you can then open,
    share or email, or save to Downloads.
 
+**Saved item names**: names typed for barcodes that aren't in the inventory file, or
+names someone corrected, are remembered on that phone. To copy them to another phone, tap
+**Share names** on the Home screen, send the file (WhatsApp, email, Drive, Nearby Share),
+then tap **Import names** on the other phone and pick the file. If both phones have a
+different name for the same barcode, the one changed most recently is kept.
+
 Old `.xls` files are not supported. Re-save them as `.xlsx` or `.csv`.
 `samples/sample_pos_inventory.xlsx` is a small test file.

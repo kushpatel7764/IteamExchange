@@ -3,6 +3,7 @@ package com.inventorytransfer.app.ui
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -11,6 +12,7 @@ import com.inventorytransfer.app.data.ColumnMapping
 import com.inventorytransfer.app.data.InventoryIndex
 import com.inventorytransfer.app.data.InventoryInfo
 import com.inventorytransfer.app.data.InventoryRepository
+import com.inventorytransfer.app.data.NameMemory
 import com.inventorytransfer.app.data.PendingImport
 import com.inventorytransfer.app.data.SubmittedTransfer
 import com.inventorytransfer.app.data.TransferLine
@@ -34,11 +36,14 @@ sealed interface Screen {
     data class CompleteCosts(val transfer: SubmittedTransfer) : Screen
 }
 
+/** Where the name shown in the scan dialog came from. */
+enum class NameSource { INVENTORY, REMEMBERED, LIST, NONE }
+
 /** The item being added/edited in the scan dialog. */
 data class ItemDraft(
     val barcode: String,
     val name: String,
-    val foundInInventory: Boolean,
+    val nameSource: NameSource,
     val costText: String,
     val qtyText: String,
     /** Set when editing an existing line from the list. */
@@ -50,6 +55,10 @@ data class ItemDraft(
 class TransferViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = InventoryRepository(app)
+    private val names = NameMemory(java.io.File(app.filesDir, "item_names.tsv"))
+    /** Name saves run one at a time, in order, so the file always ends up with the latest names. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val nameWriter = Dispatchers.IO.limitedParallelism(1)
 
     var screen by mutableStateOf<Screen>(Screen.Home); private set
     var inventory by mutableStateOf<InventoryIndex?>(null); private set
@@ -61,6 +70,8 @@ class TransferViewModel(app: Application) : AndroidViewModel(app) {
     var draft by mutableStateOf<ItemDraft?>(null)
     var invoices by mutableStateOf(repo.invoices()); private set
     var submitted by mutableStateOf(repo.submittedTransfers()); private set
+    /** How many item names this phone has remembered. */
+    var savedNameCount by mutableIntStateOf(0); private set
 
     /** Submitted transfers that still have items without a cost. */
     val waitingForCost: List<SubmittedTransfer> get() = submitted.filter { it.session.missingCostCount > 0 }
@@ -72,7 +83,11 @@ class TransferViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             busy = "Loading inventory…"
-            inventory = withContext(Dispatchers.IO) { runCatching { repo.loadInventory() }.getOrNull() }
+            inventory = withContext(Dispatchers.IO) {
+                runCatching { names.load() }
+                runCatching { repo.loadInventory() }.getOrNull()
+            }
+            savedNameCount = names.size
             busy = null
         }
     }
@@ -136,11 +151,19 @@ class TransferViewModel(app: Application) : AndroidViewModel(app) {
         if (code.isEmpty()) return
         screen = Screen.Transfer
         val item = inventory?.lookup(code)
+        val remembered = names.lookup(code)
         val existing = session?.lines?.firstOrNull { it.barcode == code }
+        // A name the user typed or corrected earlier wins over the inventory file.
+        val (name, source) = when {
+            existing != null -> existing.name to NameSource.LIST
+            remembered != null -> remembered to NameSource.REMEMBERED
+            !item?.name.isNullOrBlank() -> item!!.name to NameSource.INVENTORY
+            else -> "" to NameSource.NONE
+        }
         draft = ItemDraft(
             barcode = code,
-            name = existing?.name ?: item?.name.orEmpty(),
-            foundInInventory = item != null,
+            name = name,
+            nameSource = source,
             costText = (existing?.unitCost ?: item?.cost)?.toPlainString().orEmpty(),
             qtyText = "1",
             existingLine = existing,
@@ -151,7 +174,7 @@ class TransferViewModel(app: Application) : AndroidViewModel(app) {
         draft = ItemDraft(
             barcode = line.barcode,
             name = line.name,
-            foundInInventory = true,
+            nameSource = NameSource.LIST,
             costText = line.unitCost?.toPlainString().orEmpty(),
             qtyText = line.qty.toString(),
             editingLineId = line.id,
@@ -184,6 +207,7 @@ class TransferViewModel(app: Application) : AndroidViewModel(app) {
             else -> lines.add(0, TransferLine(System.nanoTime(), d.barcode, d.name.trim(), qty, cost))
         }
         updateSession(s.copy(lines = lines))
+        rememberName(d.barcode, d.name)
         draft = null
         if (scanNext) screen = Screen.Scanner
         return null
@@ -256,6 +280,47 @@ class TransferViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 busy = null
             }
+        }
+    }
+
+    /** Saves the name for next time, unless it simply matches the inventory file. */
+    private fun rememberName(barcode: String, name: String) {
+        val inventoryName = inventory?.lookup(barcode)?.name?.takeIf { it.isNotBlank() }
+        viewModelScope.launch(nameWriter) {
+            runCatching { names.remember(barcode, name, inventoryName) }
+            withContext(Dispatchers.Main) { savedNameCount = names.size }
+        }
+    }
+
+    // ------------------------------------------------------------ sharing saved names between phones
+
+    /** Writes the saved names to a CSV file and hands it to [onReady] for sharing. */
+    fun exportNames(onReady: (File) -> Unit) = viewModelScope.launch {
+        try {
+            val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val file = File(File(getApplication<Application>().cacheDir, "exports"), "saved_item_names_$stamp.csv")
+            withContext(nameWriter) { names.exportCsv(file) }
+            onReady(file)
+        } catch (e: Exception) {
+            message = "Could not create the file: ${e.message}"
+        }
+    }
+
+    fun importNames(uri: Uri) = viewModelScope.launch {
+        busy = "Importing names…"
+        try {
+            val result = withContext(nameWriter) { names.importRows(repo.readRows(uri)) }
+            savedNameCount = names.size
+            message = buildString {
+                append("Names imported.\n\n")
+                append("New: ${result.added}\n")
+                append("Updated: ${result.updated}\n")
+                append("Already up to date: ${result.unchanged}")
+            }
+        } catch (e: Exception) {
+            message = e.message ?: "Could not import that file."
+        } finally {
+            busy = null
         }
     }
 

@@ -28,13 +28,13 @@ object FileActions {
         }
     }
 
-    fun share(context: Context, file: File) {
+    fun share(context: Context, file: File, mimeType: String = "application/pdf", title: String = "Share invoice") {
         val intent = Intent(Intent.ACTION_SEND)
-            .setType("application/pdf")
+            .setType(mimeType)
             .putExtra(Intent.EXTRA_STREAM, uriFor(context, file))
             .putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        context.startActivity(Intent.createChooser(intent, "Share invoice"))
+        context.startActivity(Intent.createChooser(intent, title))
     }
 
     /** Copies the PDF into the public Downloads folder (Android 10+). Returns true on success. */

@@ -221,12 +221,18 @@ private fun ItemDialog(vm: TransferViewModel, initial: ItemDraft) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Barcode: ${initial.barcode}", style = MaterialTheme.typography.bodyMedium)
-                if (!initial.foundInInventory && !editing) {
-                    Text(
-                        "Not found in the inventory file — enter the item name.",
+                when (initial.nameSource) {
+                    NameSource.NONE -> Text(
+                        "Not found in the inventory file. Enter the item name and it will be remembered next time.",
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    NameSource.REMEMBERED -> Text(
+                        "Name saved from an earlier scan. Edit it here to change it for next time.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    else -> {}
                 }
                 initial.existingLine?.let {
                     Text(

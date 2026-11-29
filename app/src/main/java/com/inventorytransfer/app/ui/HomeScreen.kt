@@ -69,6 +69,14 @@ fun HomeScreen(vm: TransferViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importFile(uri)
     }
+    val namesPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importNames(uri)
+    }
+    val spreadsheetTypes = arrayOf(
+        "text/csv", "text/comma-separated-values", "text/plain",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/octet-stream",
+    )
     val openPicker = {
         picker.launch(
             arrayOf(
@@ -103,6 +111,33 @@ fun HomeScreen(vm: TransferViewModel) {
                         }
                         OutlinedButton(onClick = openPicker) {
                             Text(if (info == null) "Import inventory file" else "Replace inventory file")
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Saved item names", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "${vm.savedNameCount} name(s) typed or corrected on this phone. Share them to use " +
+                                "the same names on another phone.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    vm.exportNames { file ->
+                                        FileActions.share(context, file, "text/csv", "Send saved names")
+                                    }
+                                },
+                                enabled = vm.savedNameCount > 0,
+                                modifier = Modifier.weight(1f),
+                            ) { Text("Share names") }
+                            OutlinedButton(onClick = { namesPicker.launch(spreadsheetTypes) }, Modifier.weight(1f)) {
+                                Text("Import names")
+                            }
                         }
                     }
                 }
