@@ -85,6 +85,13 @@ fun TransferScreen(vm: TransferViewModel) {
                         Text("${session.lines.size} items • qty ${session.totalQty}", Modifier.weight(1f))
                         Text("Total ${fmt(session.totalCost)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     }
+                    if (session.missingCostCount > 0) {
+                        Text(
+                            "${session.missingCostCount} item(s) need a cost (not included in the total)",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Button(onClick = vm::openScanner, Modifier.weight(1f).height(56.dp)) { Text("Scan item") }
                         OutlinedButton(
@@ -136,10 +143,18 @@ fun TransferScreen(vm: TransferViewModel) {
                         Column(Modifier.weight(1f)) {
                             Text(line.name, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(line.barcode, style = MaterialTheme.typography.bodySmall)
-                            Text("${line.qty} × ${fmt(line.unitCost)}", style = MaterialTheme.typography.bodyMedium)
+                            if (line.unitCost != null) {
+                                Text("${line.qty} × ${fmt(line.unitCost)}", style = MaterialTheme.typography.bodyMedium)
+                            } else {
+                                Text("Qty ${line.qty} • tap to add cost", style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(fmt(line.lineTotal), style = MaterialTheme.typography.titleMedium)
+                        if (line.lineTotal != null) {
+                            Text(fmt(line.lineTotal!!), style = MaterialTheme.typography.titleMedium)
+                        } else {
+                            CostNeededTag()
+                        }
                     }
                 }
             }
@@ -157,6 +172,15 @@ fun TransferScreen(vm: TransferViewModel) {
                     Text("${session.fromStore} → ${session.toStore}")
                     Text("${session.lines.size} line items, total quantity ${session.totalQty}")
                     Text("Total cost: ${fmt(session.totalCost)}", fontWeight = FontWeight.Bold)
+                    if (session.missingCostCount > 0) {
+                        Text(
+                            "${session.missingCostCount} item(s) have no cost yet. They will show as PENDING on the " +
+                                "invoice. You can add the costs later from \"Waiting for cost\" on the home screen, " +
+                                "and the invoice will be updated.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                     Text("An invoice PDF will be created.", style = MaterialTheme.typography.bodySmall)
                 }
             },
@@ -219,6 +243,7 @@ private fun ItemDialog(vm: TransferViewModel, initial: ItemDraft) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         cost, { cost = it }, label = { Text("Unit cost") }, singleLine = true, prefix = { Text("$") },
+                        placeholder = { Text("Add later") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
                         modifier = Modifier.weight(1f).focusRequester(costFocus),
                     )
@@ -233,6 +258,11 @@ private fun ItemDialog(vm: TransferViewModel, initial: ItemDraft) {
                 val q = qty.toIntOrNull()
                 if (c != null && q != null && q > 0) {
                     Text("Line total: ${fmt(c.multiply(BigDecimal(q)))}", fontWeight = FontWeight.SemiBold)
+                } else if (cost.isBlank()) {
+                    Text(
+                        "Don't know the cost yet? Leave it blank and add it later.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (editing) {
@@ -251,4 +281,16 @@ private fun ItemDialog(vm: TransferViewModel, initial: ItemDraft) {
         },
         dismissButton = { TextButton(onClick = { vm.draft = null }) { Text("Cancel") } },
     )
+}
+
+@Composable
+fun CostNeededTag() {
+    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.small) {
+        Text(
+            "Cost needed",
+            color = MaterialTheme.colorScheme.onErrorContainer,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+    }
 }

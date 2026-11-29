@@ -50,6 +50,7 @@ private fun App(vm: TransferViewModel) {
         Screen.Transfer -> TransferScreen(vm)
         Screen.Scanner -> ScannerScreen(onScanned = vm::onBarcode, onClose = vm::closeScanner)
         is Screen.Done -> DoneScreen(vm, screen)
+        is Screen.CompleteCosts -> CompleteCostsScreen(vm, screen.transfer)
     }
 
     vm.busy?.let { text ->

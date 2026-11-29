@@ -12,6 +12,7 @@ import com.inventorytransfer.app.data.InventoryIndex
 import com.inventorytransfer.app.data.InventoryInfo
 import com.inventorytransfer.app.data.InventoryRepository
 import com.inventorytransfer.app.data.PendingImport
+import com.inventorytransfer.app.data.SubmittedTransfer
 import com.inventorytransfer.app.data.TransferLine
 import com.inventorytransfer.app.data.TransferSession
 import com.inventorytransfer.app.data.parseMoney
@@ -20,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.math.BigDecimal
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -28,7 +30,8 @@ sealed interface Screen {
     data object Home : Screen
     data object Transfer : Screen
     data object Scanner : Screen
-    data class Done(val invoice: File, val invoiceNumber: String, val session: TransferSession) : Screen
+    data class Done(val invoice: File, val invoiceNumber: String, val session: TransferSession, val updated: Boolean = false) : Screen
+    data class CompleteCosts(val transfer: SubmittedTransfer) : Screen
 }
 
 /** The item being added/edited in the scan dialog. */
@@ -57,6 +60,10 @@ class TransferViewModel(app: Application) : AndroidViewModel(app) {
     var session by mutableStateOf<TransferSession?>(repo.loadSession()); private set
     var draft by mutableStateOf<ItemDraft?>(null)
     var invoices by mutableStateOf(repo.invoices()); private set
+    var submitted by mutableStateOf(repo.submittedTransfers()); private set
+
+    /** Submitted transfers that still have items without a cost. */
+    val waitingForCost: List<SubmittedTransfer> get() = submitted.filter { it.session.missingCostCount > 0 }
 
     val lastFromStore get() = repo.lastFromStore
     val lastToStore get() = repo.lastToStore
@@ -134,7 +141,7 @@ class TransferViewModel(app: Application) : AndroidViewModel(app) {
             barcode = code,
             name = existing?.name ?: item?.name.orEmpty(),
             foundInInventory = item != null,
-            costText = existing?.unitCost?.toPlainString() ?: item?.cost?.toPlainString().orEmpty(),
+            costText = (existing?.unitCost ?: item?.cost)?.toPlainString().orEmpty(),
             qtyText = "1",
             existingLine = existing,
         )
@@ -145,7 +152,7 @@ class TransferViewModel(app: Application) : AndroidViewModel(app) {
             barcode = line.barcode,
             name = line.name,
             foundInInventory = true,
-            costText = line.unitCost.toPlainString(),
+            costText = line.unitCost?.toPlainString().orEmpty(),
             qtyText = line.qty.toString(),
             editingLineId = line.id,
         )
@@ -155,10 +162,11 @@ class TransferViewModel(app: Application) : AndroidViewModel(app) {
     fun saveDraft(d: ItemDraft, scanNext: Boolean): String? {
         val s = session ?: return "No transfer in progress."
         val qty = d.qtyText.trim().toIntOrNull()
+        // A blank cost is allowed: the item is marked "cost needed" and can be priced later.
         val cost = parseMoney(d.costText)
         if (d.name.isBlank()) return "Enter the item name."
         if (qty == null || qty <= 0) return "Enter a quantity of 1 or more."
-        if (cost == null) return "Enter the cost."
+        if (d.costText.isNotBlank() && cost == null) return "Enter a valid cost, or leave it blank to add later."
 
         val lines = s.lines.toMutableList()
         when {
@@ -197,9 +205,13 @@ class TransferViewModel(app: Application) : AndroidViewModel(app) {
                     "-" + repo.nextInvoiceNumber().toString().padStart(4, '0')
                 val safeTo = s.toStore.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').take(30)
                 val file = File(repo.invoiceDir, if (safeTo.isEmpty()) "$number.pdf" else "${number}_$safeTo.pdf")
-                withContext(Dispatchers.IO) { InvoicePdfGenerator.generate(s, number, file) }
+                val createdAt = System.currentTimeMillis()
+                withContext(Dispatchers.IO) {
+                    InvoicePdfGenerator.generate(s, number, file, createdAt)
+                    repo.saveSubmitted(SubmittedTransfer(number, file.name, createdAt, null, s))
+                }
                 updateSession(null)
-                invoices = repo.invoices()
+                refreshInvoices()
                 screen = Screen.Done(file, number, s)
             } catch (e: Exception) {
                 message = "Could not create the invoice: ${e.message}"
@@ -210,13 +222,46 @@ class TransferViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun goHome() {
-        invoices = repo.invoices()
+        refreshInvoices()
         screen = Screen.Home
     }
 
     fun deleteInvoice(file: File) {
-        file.delete()
+        repo.deleteInvoice(file)
+        refreshInvoices()
+    }
+
+    // ------------------------------------------------------------ adding costs after submitting
+
+    fun openCompleteCosts(t: SubmittedTransfer) { screen = Screen.CompleteCosts(t) }
+
+    /** Applies the entered costs (null = still unknown) and rebuilds the same invoice. */
+    fun saveCosts(t: SubmittedTransfer, costs: Map<Long, BigDecimal?>) {
+        val session = t.session.copy(lines = t.session.lines.map { l ->
+            if (costs.containsKey(l.id)) l.copy(unitCost = costs[l.id]) else l
+        })
+        viewModelScope.launch {
+            busy = "Updating invoice…"
+            try {
+                val updated = t.copy(session = session, updatedAt = System.currentTimeMillis())
+                val file = repo.pdfFor(updated)
+                withContext(Dispatchers.IO) {
+                    InvoicePdfGenerator.generate(session, t.invoiceNumber, file, t.createdAt, updated.updatedAt)
+                    repo.saveSubmitted(updated)
+                }
+                refreshInvoices()
+                screen = Screen.Done(file, t.invoiceNumber, session, updated = true)
+            } catch (e: Exception) {
+                message = "Could not update the invoice: ${e.message}"
+            } finally {
+                busy = null
+            }
+        }
+    }
+
+    private fun refreshInvoices() {
         invoices = repo.invoices()
+        submitted = repo.submittedTransfers()
     }
 
     private fun updateSession(s: TransferSession?) {

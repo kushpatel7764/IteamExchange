@@ -136,6 +136,27 @@ fun HomeScreen(vm: TransferViewModel) {
                 }
             }
 
+            if (vm.waitingForCost.isNotEmpty()) {
+                item {
+                    Text("Waiting for cost", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                }
+                items(vm.waitingForCost, key = { "wait-" + it.invoiceNumber }) { t ->
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    ) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(t.invoiceNumber, fontWeight = FontWeight.SemiBold)
+                                Text("${t.session.fromStore} → ${t.session.toStore}", style = MaterialTheme.typography.bodySmall)
+                                Text("${t.session.missingCostCount} item(s) need a cost", style = MaterialTheme.typography.bodySmall)
+                            }
+                            Button(onClick = { vm.openCompleteCosts(t) }) { Text("Add costs") }
+                        }
+                    }
+                }
+            }
+
             if (vm.invoices.isNotEmpty()) {
                 item {
                     Text("Past invoices", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))

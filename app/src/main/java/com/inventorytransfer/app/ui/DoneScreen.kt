@@ -34,7 +34,7 @@ fun DoneScreen(vm: TransferViewModel, done: Screen.Done) {
     val s = done.session
     BackHandler { vm.goHome() }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("Invoice created") }) }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { Text(if (done.updated) "Invoice updated" else "Invoice created") }) }) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -45,6 +45,14 @@ fun DoneScreen(vm: TransferViewModel, done: Screen.Done) {
                     Text("${s.fromStore} → ${s.toStore}")
                     Text("${s.lines.size} line items • total quantity ${s.totalQty}")
                     Text("Total cost: ${fmt(s.totalCost)}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    if (s.missingCostCount > 0) {
+                        Text(
+                            "${s.missingCostCount} item(s) still need a cost. Add them later from \"Waiting for cost\" " +
+                                "on the home screen.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             }
             Button(onClick = { FileActions.open(context, done.invoice) }, Modifier.fillMaxWidth().height(56.dp)) { Text("Open PDF") }

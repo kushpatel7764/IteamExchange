@@ -25,6 +25,7 @@ class InventoryRepository(private val context: Context) {
     private val inventoryFile = File(context.filesDir, "inventory.tsv")
     private val sessionFile = File(context.filesDir, "current_transfer.json")
     val invoiceDir: File = File(context.filesDir, "invoices").apply { mkdirs() }
+    private val transferDir: File = File(context.filesDir, "transfers").apply { mkdirs() }
 
     // ------------------------------------------------------------ inventory
 
@@ -122,47 +123,86 @@ class InventoryRepository(private val context: Context) {
 
     fun saveSession(session: TransferSession?) {
         if (session == null) { sessionFile.delete(); return }
-        val json = JSONObject()
-            .put("from", session.fromStore)
-            .put("to", session.toStore)
-            .put("by", session.preparedBy)
-            .put("startedAt", session.startedAt)
-            .put("lines", JSONArray().apply {
-                session.lines.forEach { l ->
-                    put(JSONObject()
-                        .put("id", l.id)
-                        .put("barcode", l.barcode)
-                        .put("name", l.name)
-                        .put("qty", l.qty)
-                        .put("cost", l.unitCost.toPlainString()))
-                }
-            })
-        sessionFile.writeText(json.toString())
+        sessionFile.writeText(sessionToJson(session).toString())
     }
 
     fun loadSession(): TransferSession? = try {
-        if (!sessionFile.exists()) null else {
-            val json = JSONObject(sessionFile.readText())
-            val arr = json.getJSONArray("lines")
-            TransferSession(
-                fromStore = json.getString("from"),
-                toStore = json.getString("to"),
-                preparedBy = json.optString("by"),
-                startedAt = json.getLong("startedAt"),
-                lines = (0 until arr.length()).map { i ->
-                    val o = arr.getJSONObject(i)
-                    TransferLine(
-                        id = o.getLong("id"),
-                        barcode = o.getString("barcode"),
-                        name = o.getString("name"),
-                        qty = o.getInt("qty"),
-                        unitCost = o.getString("cost").toBigDecimal(),
-                    )
-                },
-            )
-        }
+        if (!sessionFile.exists()) null else sessionFromJson(JSONObject(sessionFile.readText()))
     } catch (_: Exception) {
         null
+    }
+
+    // ------------------------------------------------------------ submitted transfers
+
+    fun saveSubmitted(t: SubmittedTransfer) {
+        val json = JSONObject()
+            .put("invoiceNumber", t.invoiceNumber)
+            .put("pdf", t.pdfFileName)
+            .put("createdAt", t.createdAt)
+            .put("updatedAt", t.updatedAt ?: JSONObject.NULL)
+            .put("session", sessionToJson(t.session))
+        File(transferDir, "${t.invoiceNumber}.json").writeText(json.toString())
+    }
+
+    fun submittedTransfers(): List<SubmittedTransfer> =
+        transferDir.listFiles { f -> f.extension == "json" }.orEmpty().mapNotNull { f ->
+            try {
+                val o = JSONObject(f.readText())
+                SubmittedTransfer(
+                    invoiceNumber = o.getString("invoiceNumber"),
+                    pdfFileName = o.getString("pdf"),
+                    createdAt = o.getLong("createdAt"),
+                    updatedAt = if (o.isNull("updatedAt")) null else o.getLong("updatedAt"),
+                    session = sessionFromJson(o.getJSONObject("session")),
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }.sortedByDescending { it.createdAt }
+
+    fun pdfFor(t: SubmittedTransfer) = File(invoiceDir, t.pdfFileName)
+
+    /** Deletes an invoice PDF and, if it has one, its saved transfer record. */
+    fun deleteInvoice(pdf: File) {
+        submittedTransfers().filter { it.pdfFileName == pdf.name }
+            .forEach { File(transferDir, "${it.invoiceNumber}.json").delete() }
+        pdf.delete()
+    }
+
+    private fun sessionToJson(session: TransferSession) = JSONObject()
+        .put("from", session.fromStore)
+        .put("to", session.toStore)
+        .put("by", session.preparedBy)
+        .put("startedAt", session.startedAt)
+        .put("lines", JSONArray().apply {
+            session.lines.forEach { l ->
+                put(JSONObject()
+                    .put("id", l.id)
+                    .put("barcode", l.barcode)
+                    .put("name", l.name)
+                    .put("qty", l.qty)
+                    .put("cost", l.unitCost?.toPlainString() ?: JSONObject.NULL))
+            }
+        })
+
+    private fun sessionFromJson(json: JSONObject): TransferSession {
+        val arr = json.getJSONArray("lines")
+        return TransferSession(
+            fromStore = json.getString("from"),
+            toStore = json.getString("to"),
+            preparedBy = json.optString("by"),
+            startedAt = json.getLong("startedAt"),
+            lines = (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                TransferLine(
+                    id = o.getLong("id"),
+                    barcode = o.getString("barcode"),
+                    name = o.getString("name"),
+                    qty = o.getInt("qty"),
+                    unitCost = if (o.isNull("cost")) null else o.getString("cost").toBigDecimalOrNull(),
+                )
+            },
+        )
     }
 
     fun invoices(): List<File> =

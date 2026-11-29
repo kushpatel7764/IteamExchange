@@ -14,9 +14,10 @@ data class TransferLine(
     val barcode: String,
     val name: String,
     val qty: Int,
-    val unitCost: BigDecimal,
+    /** Null while the cost is not known yet; it can be filled in later. */
+    val unitCost: BigDecimal?,
 ) {
-    val lineTotal: BigDecimal get() = unitCost.multiply(BigDecimal(qty)).setScale(2, RoundingMode.HALF_UP)
+    val lineTotal: BigDecimal? get() = unitCost?.multiply(BigDecimal(qty))?.setScale(2, RoundingMode.HALF_UP)
 }
 
 data class TransferSession(
@@ -27,8 +28,19 @@ data class TransferSession(
     val lines: List<TransferLine> = emptyList(),
 ) {
     val totalQty: Int get() = lines.sumOf { it.qty }
-    val totalCost: BigDecimal get() = lines.fold(BigDecimal.ZERO) { acc, l -> acc + l.lineTotal }
+    /** Sum of the lines whose cost is known. */
+    val totalCost: BigDecimal get() = lines.fold(BigDecimal.ZERO) { acc, l -> acc + (l.lineTotal ?: BigDecimal.ZERO) }
+    val missingCostCount: Int get() = lines.count { it.unitCost == null }
 }
+
+/** A submitted transfer, kept so missing costs can be filled in and the invoice rebuilt later. */
+data class SubmittedTransfer(
+    val invoiceNumber: String,
+    val pdfFileName: String,
+    val createdAt: Long,
+    val updatedAt: Long?,
+    val session: TransferSession,
+)
 
 /** Parses user/spreadsheet money text like "$1,234.50" into a BigDecimal. */
 fun parseMoney(text: String): BigDecimal? {

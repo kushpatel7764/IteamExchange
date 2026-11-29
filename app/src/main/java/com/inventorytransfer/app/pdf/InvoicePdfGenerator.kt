@@ -38,7 +38,17 @@ object InvoicePdfGenerator {
 
     fun fmt(v: BigDecimal): String = money.format(v)
 
-    fun generate(session: TransferSession, invoiceNumber: String, outFile: File): File {
+    /**
+     * @param createdAt when the transfer was first submitted (kept when the invoice is rebuilt)
+     * @param updatedAt set when the invoice is rebuilt after costs were filled in
+     */
+    fun generate(
+        session: TransferSession,
+        invoiceNumber: String,
+        outFile: File,
+        createdAt: Long = System.currentTimeMillis(),
+        updatedAt: Long? = null,
+    ): File {
         val doc = PdfDocument()
         val title = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = 18f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -51,8 +61,12 @@ object InvoicePdfGenerator {
         val zebra = Paint().apply { color = Color.rgb(242, 245, 250) }
         val line = Paint().apply { color = Color.LTGRAY; strokeWidth = 0.7f }
         val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 7.5f; typeface = Typeface.MONOSPACE }
+        val pending = Paint(bold).apply { color = Color.rgb(198, 40, 40) }
 
-        val dateText = SimpleDateFormat("MMM d, yyyy  h:mm a", Locale.US).format(Date())
+        val dateFormat = SimpleDateFormat("MMM d, yyyy  h:mm a", Locale.US)
+        val dateText = dateFormat.format(Date(createdAt))
+        val updatedText = updatedAt?.let { "Updated: " + dateFormat.format(Date(it)) }
+        val missing = session.missingCostCount
 
         var pageNo = 0
         var page: PdfDocument.Page? = null
@@ -75,7 +89,11 @@ object InvoicePdfGenerator {
                 canvas.drawText("INVENTORY TRANSFER INVOICE", MARGIN, y + 16f, title)
                 canvas.drawText("Invoice #: $invoiceNumber", PAGE_W - MARGIN - bold.measureText("Invoice #: $invoiceNumber"), y + 6f, bold)
                 canvas.drawText(dateText, PAGE_W - MARGIN - body.measureText(dateText), y + 20f, body)
-                y += 40f
+                updatedText?.let { canvas.drawText(it, PAGE_W - MARGIN - label.measureText(it), y + 32f, label) }
+                if (missing > 0) {
+                    canvas.drawText("COSTS PENDING: $missing item(s) without a unit cost", MARGIN, y + 32f, pending)
+                }
+                y += if (missing > 0 || updatedText != null) 52f else 40f
 
                 val half = (PAGE_W - 2 * MARGIN) / 2
                 canvas.drawText("TRANSFER FROM", MARGIN, y, label)
@@ -112,8 +130,13 @@ object InvoicePdfGenerator {
             nameLines.forEachIndexed { i, t -> drawCell(canvas, t, 1, baseline + i * ROW_LINE_H, body) }
             if (bars == null || !drawBarcode(canvas, bars, l.barcode, y, small)) drawCell(canvas, l.barcode, 2, baseline, body)
             drawCell(canvas, l.qty.toString(), 3, baseline, body)
-            drawCell(canvas, fmt(l.unitCost), 4, baseline, body)
-            drawCell(canvas, fmt(l.lineTotal), 5, baseline, body)
+            if (l.unitCost == null) {
+                drawCell(canvas, "PENDING", 4, baseline, pending)
+                drawCell(canvas, "PENDING", 5, baseline, pending)
+            } else {
+                drawCell(canvas, fmt(l.unitCost), 4, baseline, body)
+                drawCell(canvas, fmt(l.lineTotal!!), 5, baseline, body)
+            }
             y += rowH
             canvas.drawLine(MARGIN, y - 2f, PAGE_W - MARGIN, y - 2f, line)
         }
@@ -133,6 +156,11 @@ object InvoicePdfGenerator {
         val totalPaint = Paint(bold).apply { textSize = 13f }
         canvas.drawText("TOTAL COST:", totalsX, y, totalPaint)
         drawRight(canvas, fmt(session.totalCost), y, totalPaint)
+        if (missing > 0) {
+            y += 14f
+            val note = "Excludes $missing item(s) with cost pending"
+            drawRight(canvas, note, y, Paint(pending).apply { textSize = 8.5f })
+        }
 
         y += 60f
         val sigW = 200f
